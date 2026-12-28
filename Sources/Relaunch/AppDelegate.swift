@@ -2,7 +2,7 @@ import AppKit
 import os
 import SwiftUI
 
-/// Full-screen, borderless, above the Dock and menu bar, on every Space.
+/// Full-screen, borderless, above the Dock and menu bar, on the Space in use.
 /// A non-activating panel, so it can take the keyboard even when macOS
 /// refuses to activate the app (cooperative activation, macOS 14+) while
 /// another app such as VS Code or Chrome is frontmost.
@@ -13,7 +13,11 @@ final class RelaunchWindow: NSPanel {
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = false
         level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        // Not .canJoinAllSpaces: after days in the background the hidden window
+        // can be missing from some full-screen Spaces, and ordering it in never
+        // adds them back. It then opens, and takes the keyboard, everywhere but
+        // the Space in view. This moves it to the current Space on every open.
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -136,6 +140,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             started = true
             self.model.animateIn()
             debugLog("animate in, wallpaper ready=\(self.model.wallpaper != nil) key=\(self.window.isKeyWindow)")
+            // isOnActiveSpace takes a moment to catch up after a move.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if self.isShown, !self.window.isOnActiveSpace { debugLog("open, but not on the Space in view") }
+            }
         }
         if let ready = Wallpaper.cached(for: screen) {
             model.wallpaper = ready
@@ -205,8 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             debugLog("pinch: \(kind)")
             switch kind {
             case .pinchIn: if !self.isShown { self.show() }
-            // macOS is about to slide to another Space, and the grid would
-            // ride along on top of it and fade out over the new one.
+            // macOS is about to slide to another Space, and the grid should
+            // be gone before it does.
             case .swipe: if self.isShown { self.model.hideNow() }
             case .spreadOut:
                 if self.isShown { self.model.hide() }
